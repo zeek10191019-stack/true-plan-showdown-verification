@@ -1,0 +1,52 @@
+name: C116 real capture Vision comparison
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/C116.yml
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26
+        - xcode-27
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+    - name: Measure native OCR on pinned real screenshot
+      shell: bash
+      run: "set -euo pipefail\nsw_vers\nxcodebuild -version\ncurl -fsSL --retry 2\
+        \ --max-time 45 'https://pbs.twimg.com/media/HEQyVGJbQAAZCr1?format=jpg&name=large'\
+        \ -o corviknight.jpg\necho '3b646715334e815352c0465604433fce4cda78dd29e58b8ee2a103cf5f1890aa\
+        \  corviknight.jpg' | shasum -a 256 -c -\ncat > probe.swift <<'SWIFT'\nimport\
+        \ Foundation\nimport ImageIO\nimport Vision\n\nlet url = URL(fileURLWithPath:\
+        \ \"corviknight.jpg\")\nguard let source = CGImageSourceCreateWithURL(url\
+        \ as CFURL, nil),\n      let image = CGImageSourceCreateImageAtIndex(source,\
+        \ 0, nil) else { exit(2) }\nfor languages in [[\"ja-JP\",\"en-US\"], [\"en-US\"\
+        ]] {\n    for level in [VNRequestTextRecognitionLevel.accurate, .fast] {\n\
+        \        let request = VNRecognizeTextRequest()\n        request.recognitionLanguages\
+        \ = languages\n        request.recognitionLevel = level\n        request.minimumTextHeight\
+        \ = 0.014\n        request.usesLanguageCorrection = false\n        request.automaticallyDetectsLanguage\
+        \ = false\n        let start = ProcessInfo.processInfo.systemUptime\n    \
+        \    var row: [String:Any] = [\"languages\":languages,\"level\":level == .fast\
+        \ ? \"fast\" : \"accurate\",\"revision\":request.revision]\n        do {\n\
+        \            let supported = try request.supportedRecognitionLanguages()\n\
+        \            if languages.allSatisfy(supported.contains) {\n             \
+        \   try VNImageRequestHandler(cgImage:image,options:[:]).perform([request])\n\
+        \                row[\"rows\"] = request.results?.compactMap { $0.topCandidates(1).first?.string\
+        \ } ?? []\n                row[\"status\"] = \"performed\"\n            }\
+        \ else { row[\"status\"] = \"unsupported\" }\n        } catch {\n        \
+        \    let e = error as NSError\n            row[\"status\"] = \"error\"\n \
+        \           row[\"domain\"] = e.domain\n            row[\"code\"] = e.code\n\
+        \            row[\"description\"] = e.localizedDescription\n            if\
+        \ let cause = e.userInfo[NSUnderlyingErrorKey] as? NSError {\n           \
+        \     row[\"cause\"] = [cause.domain, String(cause.code), cause.localizedDescription]\n\
+        \            }\n        }\n        row[\"ms\"] = Int((ProcessInfo.processInfo.systemUptime-start)*1000)\n\
+        \        print(\"C116_ROW\",String(decoding:try JSONSerialization.data(withJSONObject:row),as:UTF8.self))\n\
+        \    }\n}\nSWIFT\nxcrun swift probe.swift\n"
